@@ -13,12 +13,14 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: 检查时间
+      - name: 检查时间与出口 IP
         run: |
           echo "📅 当前时间信息："
           echo "UTC 时间: $(date -u)"
           echo "北京时间: $(TZ='Asia/Shanghai' date)"
           echo "星期几: $(date +%u)"
+          echo "🌐 当前 runner 出口 IP："
+          curl -sS --max-time 15 https://api.ipify.org && echo
 
       - name: 获取飞书 Token
         id: get_token
@@ -34,21 +36,26 @@ jobs:
             exit 1
           fi
 
-          RESPONSE=$(curl -sS --max-time 15 -w "\nHTTP_CODE:%{http_code}" \
+          HDR=$(mktemp)
+          BODY=$(mktemp)
+          HTTP_CODE=$(curl -sS --max-time 15 -D "$HDR" -o "$BODY" -w "%{http_code}" \
             -X POST https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal \
             -H "Content-Type: application/json" \
             -d "{\"app_id\":\"$APP_ID\",\"app_secret\":\"$APP_SECRET\"}") || {
-            echo "❌ curl 请求失败，网络/连通性异常：$RESPONSE"
+            echo "❌ curl 请求失败，网络/连通性异常"
+            echo "--- 响应头 ---"; cat "$HDR"
             exit 1
           }
 
-          echo "原始响应: $RESPONSE"
-          BODY=$(echo "$RESPONSE" | sed '/HTTP_CODE:/d')
-          TOKEN=$(echo "$BODY" | jq -r '.tenant_access_token // empty')
-          CODE=$(echo "$BODY" | jq -r '.code // empty')
+          echo "HTTP_CODE: $HTTP_CODE"
+          echo "--- 响应头 ---"; cat "$HDR"
+          echo "--- 响应体 ---"; cat "$BODY"; echo
+
+          TOKEN=$(jq -r '.tenant_access_token // empty' < "$BODY")
+          CODE=$(jq -r '.code // empty' < "$BODY")
 
           if [ -z "$TOKEN" ] || [ "$CODE" != "0" ]; then
-            echo "❌ 获取 token 失败，错误码: $CODE，信息: $(echo "$BODY" | jq -r '.msg // empty')"
+            echo "❌ 获取 token 失败，错误码: $CODE，信息: $(jq -r '.msg // empty' < "$BODY")"
             exit 1
           fi
 
