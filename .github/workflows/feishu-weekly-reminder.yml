@@ -21,6 +21,10 @@ jobs:
           echo "星期几: $(date +%u)"
           echo "🌐 当前 runner 出口 IP："
           curl -sS --max-time 15 https://api.ipify.org && echo
+          echo "🧭 当前 DNS 配置："
+          cat /etc/resolv.conf
+          echo "🔍 默认 DNS 解析 open.feishu.cn："
+          getent hosts open.feishu.cn || echo "默认 DNS 解析失败"
 
       - name: 获取飞书 Token
         id: get_token
@@ -36,9 +40,16 @@ jobs:
             exit 1
           fi
 
+          # 缓解：runner 默认 DNS 解析国内域名失败时，切换到公共 DNS 重试
+          if ! getent hosts open.feishu.cn >/dev/null; then
+            echo "⚠️ 默认 DNS 解析失败，切换公共 DNS（8.8.8.8 / 1.1.1.1）重试..."
+            echo -e "nameserver 8.8.8.8\nnameserver 1.1.1.1" | sudo tee /etc/resolv.conf
+            getent hosts open.feishu.cn || echo "⚠️ 公共 DNS 仍未能解析 open.feishu.cn"
+          fi
+
           HDR=$(mktemp)
           BODY=$(mktemp)
-          HTTP_CODE=$(curl -sS --max-time 15 -D "$HDR" -o "$BODY" -w "%{http_code}" \
+          HTTP_CODE=$(curl -sS --max-time 15 --retry 2 --retry-delay 2 -D "$HDR" -o "$BODY" -w "%{http_code}" \
             -X POST https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal \
             -H "Content-Type: application/json" \
             -d "{\"app_id\":\"$APP_ID\",\"app_secret\":\"$APP_SECRET\"}") || {
